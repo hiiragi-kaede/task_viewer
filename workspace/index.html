@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>タスク管理</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ═══════════════════════════════════════════ HEADER ═══ -->
+  <header class="app-header">
+    <div class="app-title">
+      <span v-html="IC.kanban"></span>タスク管理
+    </div>
+
+    <div class="view-tabs">
+      <button class="view-tab" :class="{ active: currentView === 'kanban' }"
+        @click="currentView = 'kanban'">
+        <span v-html="IC.kanban"></span>カンバン
+      </button>
+      <button class="view-tab" :class="{ active: currentView === 'list' }"
+        @click="currentView = 'list'">
+        <span v-html="IC.list"></span>リスト
+      </button>
+      <button class="view-tab" :class="{ active: currentView === 'calendar' }"
+        @click="currentView = 'calendar'; selDate = null">
+        <span v-html="IC.calendar"></span>カレンダー
+      </button>
+    </div>
+
+    <div class="filter-area">
+      <div class="search-wrap">
+        <span class="search-icon" v-html="IC.search"></span>
+        <input
+          class="search-input"
+          v-model="searchQuery"
+          placeholder="タイトル・タグで検索..."
+        >
+      </div>
+      <div class="tag-filter" v-if="allTags.length">
+        <button
+          v-for="tag in allTags" :key="tag"
+          class="tag-chip"
+          :class="{ active: isTagActive(tag) }"
+          :style="!isTagActive(tag) ? tagStyle(tag) : ''"
+          @click="toggleTagFilter(tag)"
+        >{{ tag }}</button>
+      </div>
+    </div>
+
+    <button class="btn btn-primary" @click="openModal()">
+      <span v-html="IC.plus"></span>タスク追加
+    </button>
+  </header>
+
+  <!-- ════════════════════════════════════════════ MAIN ════ -->
+  <main class="main">
+
+    <!-- ── KANBAN ── -->
+    <div v-if="currentView === 'kanban'" class="kanban-board">
+      <div v-for="col in COLS" :key="col.status" class="kanban-col">
+        <div class="kanban-col-head">
+          <span class="col-label">
+            <span class="col-dot" :style="`background:${col.color}`"></span>
+            {{ col.label }}
+          </span>
+          <span class="col-count">{{ tasksByStatus[col.status].length }}</span>
+        </div>
+
+        <div
+          class="kanban-cards"
+          :class="{ 'drag-over': dragOverCol === col.status }"
+          @dragover="onDragOver($event, col.status)"
+          @dragleave="onDragLeave"
+          @drop="onDrop(col.status)"
+        >
+          <div v-if="tasksByStatus[col.status].length === 0" class="empty" style="padding:20px">
+            <div style="font-size:28px;margin-bottom:6px">📋</div>
+            <div style="font-size:12px">タスクなし</div>
+          </div>
+
+          <div
+            v-for="task in tasksByStatus[col.status]" :key="task.id"
+            class="task-card"
+            :class="{ dragging: draggingId === task.id }"
+            :data-pri="task.priority"
+            draggable="true"
+            @dragstart="onDragStart($event, task.id)"
+            @dragend="onDragEnd"
+          >
+            <div class="card-actions">
+              <button class="icon-btn" @click.stop="openModal({ task })" title="編集">
+                <span v-html="IC.edit"></span>
+              </button>
+              <button class="icon-btn danger" @click.stop="deleteTask(task.id)" title="削除">
+                <span v-html="IC.trash"></span>
+              </button>
+            </div>
+            <div class="card-title">{{ task.title }}</div>
+            <div v-if="task.description" class="card-desc">{{ task.description }}</div>
+            <div class="card-footer">
+              <div class="card-tags">
+                <span v-for="tag in task.tags" :key="tag" class="task-tag" :style="tagStyle(tag)">
+                  {{ tag }}
+                </span>
+              </div>
+              <span v-if="task.dueDate" class="card-due" :class="dueCls(task.dueDate)">
+                <span v-html="IC.clock"></span>{{ fmtDate(task.dueDate) }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <button class="add-col-btn" @click="openModal({ status: col.status })">
+          <span v-html="IC.plus"></span>タスクを追加
+        </button>
+      </div>
+    </div>
+
+    <!-- ── LIST ── -->
+    <div v-else-if="currentView === 'list'" class="list-view">
+      <div v-if="sortedListTasks.length === 0" class="empty">
+        <div class="empty-icon">📋</div>
+        <div class="empty-text">タスクがありません</div>
+      </div>
+      <table v-else class="list-table">
+        <thead>
+          <tr>
+            <th v-for="col in LIST_FIELDS" :key="col.field" @click="toggleSort(col.field)">
+              {{ col.label }}
+              <span class="sort-arrow" :class="{ on: sortField === col.field }">
+                {{ sortArrow(col.field) }}
+              </span>
+            </th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="task in sortedListTasks" :key="task.id">
+            <td>
+              <span style="font-weight:600">{{ task.title }}</span>
+              <div v-if="task.description" style="font-size:12px;color:var(--text-muted);margin-top:2px">
+                {{ task.description.length > 60 ? task.description.slice(0, 60) + '…' : task.description }}
+              </div>
+            </td>
+            <td>
+              <span class="status-badge" :class="`s-${task.status}`">{{ STATUS_LABELS[task.status] }}</span>
+            </td>
+            <td>
+              <span class="pri-dot" :class="`pri-${task.priority}`" style="margin-right:5px"></span>
+              {{ PRIORITY_LABELS[task.priority] }}
+            </td>
+            <td>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <span v-for="tag in task.tags" :key="tag" class="task-tag" :style="tagStyle(tag)">{{ tag }}</span>
+              </div>
+            </td>
+            <td>
+              <span v-if="task.dueDate" class="card-due" :class="dueCls(task.dueDate)" style="font-size:12px">
+                {{ task.dueDate }}
+              </span>
+              <span v-else style="color:var(--text-light)">—</span>
+            </td>
+            <td style="font-size:12px;color:var(--text-muted)">{{ task.createdAt.slice(0,10) }}</td>
+            <td>
+              <div style="display:flex;gap:4px">
+                <button class="icon-btn" @click="openModal({ task })">
+                  <span v-html="IC.edit"></span>
+                </button>
+                <button class="icon-btn danger" @click="deleteTask(task.id)">
+                  <span v-html="IC.trash"></span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ── CALENDAR ── -->
+    <div v-else>
+      <div class="cal-header">
+        <div class="cal-nav">
+          <button class="btn btn-ghost btn-sm" @click="calPrev">
+            <span v-html="IC.left"></span>
+          </button>
+          <span class="cal-title">{{ calYear }}年 {{ calMonthLabel }}</span>
+          <button class="btn btn-ghost btn-sm" @click="calNext">
+            <span v-html="IC.right"></span>
+          </button>
+          <button class="btn btn-today btn-sm" @click="calGoToday">今月</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span v-if="holStatus === 'loading'" class="hol-loading">祝日データ読み込み中...</span>
+          <span v-else-if="holStatus === 'error'" class="hol-loading" style="color:var(--high)">
+            祝日データを取得できませんでした
+          </span>
+          <button class="btn btn-primary btn-sm" @click="openModal()">
+            <span v-html="IC.plus"></span>タスク追加
+          </button>
+        </div>
+      </div>
+
+      <div class="cal-grid">
+        <div class="cal-weekdays">
+          <div v-for="(wd, i) in WEEKDAY_NAMES" :key="i" class="cal-wd">{{ wd }}</div>
+        </div>
+        <div class="cal-days">
+          <div
+            v-for="day in calendarDays" :key="day.dateStr"
+            class="cal-day"
+            :class="{
+              other:    day.other,
+              today:    !day.other && day.isToday,
+              holiday:  !day.other && !!day.holiday,
+              sunday:   !day.other && day.wd === 0,
+              saturday: !day.other && day.wd === 6,
+              selected: !day.other && selDate === day.dateStr,
+            }"
+            @click="selectDate(day)"
+          >
+            <div class="day-num">{{ day.day }}</div>
+            <div v-if="!day.other && day.holiday" class="hol-name" :title="day.holiday">
+              {{ day.holiday }}
+            </div>
+            <div class="day-task-pills">
+              <div
+                v-for="task in day.dayTasks.slice(0, 3)" :key="task.id"
+                class="day-pill" :class="`s-${task.status}`"
+                :title="task.title"
+                @click.stop="openModal({ task })"
+              >{{ task.title }}</div>
+              <div v-if="day.dayTasks.length > 3" class="day-more">
+                +{{ day.dayTasks.length - 3 }} 件
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ═══════════════════════════════════════ DAY PANEL ════ -->
+  <div v-if="selDate && currentView === 'calendar'" class="day-panel open">
+    <div class="day-panel-head">
+      <span class="day-panel-title">
+        {{ fmtDateFull(selDate) }}
+        <span v-if="selDateHoliday" style="font-size:11px;color:var(--holiday-fg);margin-left:4px">
+          ({{ selDateHoliday }})
+        </span>
+      </span>
+      <button class="icon-btn" @click="selDate = null">
+        <span v-html="IC.close"></span>
+      </button>
+    </div>
+    <div class="day-panel-body">
+      <div v-if="selDateTasks.length === 0"
+        style="text-align:center;padding:16px;color:var(--text-muted);font-size:13px">
+        タスクなし
+      </div>
+      <div
+        v-for="task in selDateTasks" :key="task.id"
+        class="task-card"
+        :data-pri="task.priority"
+        style="cursor:default"
+      >
+        <div class="card-actions">
+          <button class="icon-btn" @click="openModal({ task })">
+            <span v-html="IC.edit"></span>
+          </button>
+          <button class="icon-btn danger" @click="deleteTask(task.id)">
+            <span v-html="IC.trash"></span>
+          </button>
+        </div>
+        <div class="card-title">{{ task.title }}</div>
+        <div v-if="task.description" class="card-desc">{{ task.description }}</div>
+        <div class="card-footer">
+          <div class="card-tags">
+            <span v-for="tag in task.tags" :key="tag" class="task-tag" :style="tagStyle(tag)">
+              {{ tag }}
+            </span>
+          </div>
+        </div>
+      </div>
+      <button
+        class="btn btn-ghost btn-sm"
+        style="width:100%;justify-content:center"
+        @click="openModal({ status: 'todo', date: selDate })"
+      >
+        <span v-html="IC.plus"></span>この日にタスク追加
+      </button>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════ MODAL ═══ -->
+  <div v-if="modalOpen" class="modal-overlay" @click.self="closeModal">
+    <div class="modal">
+      <div class="modal-head">
+        <span class="modal-title">{{ editingTask ? 'タスクを編集' : 'タスクを追加' }}</span>
+        <button class="icon-btn" @click="closeModal">
+          <span v-html="IC.close"></span>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">タイトル *</label>
+          <input id="fTitle" class="form-ctrl" v-model="fTitle" placeholder="タスクのタイトルを入力...">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">説明</label>
+          <textarea class="form-ctrl" v-model="fDesc" placeholder="詳細を入力..."></textarea>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">ステータス</label>
+            <select class="form-ctrl" v-model="fStatus">
+              <option value="todo">未着手</option>
+              <option value="progress">進行中</option>
+              <option value="done">完了</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">優先度</label>
+            <select class="form-ctrl" v-model="fPriority">
+              <option value="high">🔴 高</option>
+              <option value="medium">🟡 中</option>
+              <option value="low">🟢 低</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">期限</label>
+          <input type="date" class="form-ctrl" v-model="fDue">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">タグ（Enter で追加）</label>
+          <div class="tags-input-wrap" @click="focusTagInput">
+            <span v-for="tag in fTags" :key="tag" class="ti-tag">
+              {{ tag }}<span class="ti-rm" @click.stop="removeTag(tag)">×</span>
+            </span>
+            <input
+              ref="tagInputRef"
+              class="ti-input"
+              v-model="fTagInput"
+              @keydown="handleTagKeydown"
+              placeholder="タグを入力..."
+            >
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button v-if="editingTask" class="btn btn-danger" @click="deleteTask(editingTask.id)">削除</button>
+        <button class="btn btn-ghost" @click="closeModal">キャンセル</button>
+        <button class="btn btn-primary" @click="saveTask">
+          {{ editingTask ? '保存' : '追加' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+</div><!-- #app -->
+
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
