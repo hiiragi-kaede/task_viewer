@@ -1,4 +1,6 @@
 #!/bin/bash
+
+#memo: LFにしないとLinuxに展開されたときに実行できずエラーになるので注意.
 set -euo pipefail  # Exit on error, undefined vars, and pipeline failures
 IFS=$'\n\t'       # Stricter word splitting
 
